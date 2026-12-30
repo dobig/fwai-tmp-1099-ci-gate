@@ -61,28 +61,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
-          # Public stand-in for the private gate script: same rule, same GitHub calls.
-          code=0 last="" lastrun=""
-          for id in $(gh run list --workflow fwai-pipeline.yml --branch main --limit 100 \
-            --json databaseId,event,displayTitle,createdAt \
-            --jq 'sort_by(.createdAt) | reverse | .[] | select(.event == "workflow_run" and (.displayTitle | test("^main [0-9a-f]{40}$"))) | .databaseId'); do
-            [ "$id" != "$GITHUB_RUN_ID" ] || continue
-            job="$(gh run view "$id" --json jobs --jq '.jobs[] | select(.name == "Deploy dev") | "\(.status) \(.conclusion)"')"
-            [ "$job" = "completed success" ] || continue
-            last="$(gh run view "$id" --json displayTitle --jq '.displayTitle | ltrimstr("main ")')" lastrun="$id"
-            break
-          done
-          if [ -z "$last" ]; then
-            reason="dev never deployed: deploying ${SHA:0:10}"
-          elif [ "$last" = "$SHA" ]; then
-            reason="dev deployed ${SHA:0:10} last (run $lastrun): deploying it again"
-          else
-            status="$(gh api "repos/{owner}/{repo}/compare/$last...$SHA" --jq .status)"
-            case "$status" in
-              ahead | identical) reason="${SHA:0:10} follows ${last:0:10}, which dev deployed last (run $lastrun): deploying" ;;
-              *) code=1 reason="not deployed: ${SHA:0:10} does not follow ${last:0:10}, which dev deployed last (run $lastrun; it is $status); dev keeps ${last:0:10}" ;;
-            esac
-          fi
+          code=0
+          reason="$(exp/gate.sh "$SHA")" || code=$?
           echo "$reason"
           case "$code" in
             0) echo "deploy=true" >> "$GITHUB_OUTPUT" ;;
@@ -100,6 +80,9 @@ jobs:
     needs: main
     if: needs.main.outputs.deploy == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     env:
       STAGE: dev
       SHA: ${{ github.event.workflow_run.head_sha }}
@@ -107,6 +90,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
+      - name: Keep dev moving forward
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          reason="$(exp/gate.sh "$SHA")" || { echo "::error::$reason"; exit 1; }
+          echo "$reason"
+
       - name: Deploy (placeholder)
         env:
           FAIL: ${{ vars.EXP_DEPLOY_FAIL }}
@@ -120,9 +111,23 @@ jobs:
     needs: [main, dev]
     if: needs.main.outputs.published == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
       FWAI_OTA_COMMIT: ${{ github.event.workflow_run.head_sha }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - name: Keep dev moving forward
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          reason="$(exp/gate.sh "$SHA")" || { echo "::error::$reason"; exit 1; }
+          echo "$reason"
       - run: echo "desktop update records FWAI_OTA_COMMIT=$FWAI_OTA_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   deploy:

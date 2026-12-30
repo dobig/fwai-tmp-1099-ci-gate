@@ -18,8 +18,8 @@ jobs:
     name: Which commit
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
-      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-      !endsWith(github.event.workflow_run.display_title, 'not deployed')
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -61,7 +61,28 @@ jobs:
       # workflow_run's own GITHUB_SHA is main's head, not the commit the pipeline deployed.
       HEAD_SHA: ${{ needs.commit.outputs.commit }}
     steps:
+      - uses: actions/checkout@v4
+      # Publishes start apart from the pipeline and can reach this group out of order: once it
+      # is this job's turn, publish only the commit dev deployed last, never one dev moved past.
+      - name: Keep the update moving forward
+        id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          if [ "$GITHUB_EVENT_NAME" != workflow_run ]; then echo "publish=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          code=0
+          reason="$(exp/gate.sh "$HEAD_SHA")" || code=$?
+          echo "$reason"
+          case "$code" in
+            0) echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "::notice::$reason"; echo "$reason" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::$reason"; exit 1 ;;
+          esac
+
       - name: Publish (placeholder)
+        if: steps.order.outputs.publish == 'true'
         env:
           FWAI_OTA_COMMIT: ${{ needs.commit.outputs.commit }}
         run: |
