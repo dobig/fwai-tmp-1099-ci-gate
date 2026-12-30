@@ -12,11 +12,11 @@ on:
     branches: [main]
 
 run-name: >-
-  ${{ github.event_name != 'workflow_run' && github.event.head_commit.message ||
+  ${{ github.event_name == 'workflow_run' && (
   github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
   github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository &&
   format('main {0}', github.event.workflow_run.head_sha) ||
-  format('main {0}: fwai CI {1} on {2}, not deployed', github.event.workflow_run.head_sha, github.event.workflow_run.conclusion, github.event.workflow_run.event) }}
+  format('main {0}: fwai CI {1} on {2}, not deployed', github.event.workflow_run.head_sha, github.event.workflow_run.conclusion, github.event.workflow_run.event)) || '' }}
 
 permissions:
   contents: read
