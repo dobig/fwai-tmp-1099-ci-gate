@@ -1,0 +1,69 @@
+name: fwai dev mobile update
+
+# Placeholder workflows for a CI-gating experiment (dobig/fwai_code#1099). Trigger, job conditions,
+# outputs and concurrency are copied verbatim; nothing is published and no secret is used.
+
+on:
+  workflow_run:
+    workflows: [fwai pipeline]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  commit:
+    name: Which commit
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      !endsWith(github.event.workflow_run.display_title, 'not deployed')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ github.event_name == 'workflow_dispatch' && github.sha || steps.deployed.outputs.commit }}
+    steps:
+      - name: Commit dev deployed
+        id: deployed
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -uo pipefail
+          # Public stand-in for the private "deployed" script: same rule, same GitHub call.
+          code=0
+          out="$(gh run view "$RUN_ID" --json displayTitle,jobs --jq '
+            (.displayTitle | capture("^main (?<c>[0-9a-f]{40})$").c // "") as $c |
+            ([.jobs[] | select(.name == "Deploy dev") | "\(.status) \(.conclusion)"][0] // "none") as $j |
+            if $c != "" and $j == "completed success" then $c else "Deploy dev: \($j) (\(.displayTitle))" end')"
+          case "$out" in [0-9a-f]*) [ ${#out} = 40 ] || code=1 ;; *) code=1 ;; esac
+          case "$code" in
+            0) echo "dev deployed $out"; echo "commit=$out" >> "$GITHUB_OUTPUT" ;;
+            1) echo "nothing to publish: $out"; echo "nothing to publish: $out" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::$out"; exit 1 ;;
+          esac
+
+  ota:
+    name: Publish dev mobile update
+    needs: commit
+    if: needs.commit.outputs.commit != ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fwai-dev-mobile-update
+      cancel-in-progress: false
+    env:
+      # workflow_run's own GITHUB_SHA is main's head, not the commit the pipeline deployed.
+      HEAD_SHA: ${{ needs.commit.outputs.commit }}
+    steps:
+      - name: Publish (placeholder)
+        env:
+          FWAI_OTA_COMMIT: ${{ needs.commit.outputs.commit }}
+        run: |
+          echo "mobile update records FWAI_OTA_COMMIT=$FWAI_OTA_COMMIT (GITHUB_SHA=$GITHUB_SHA)" | tee -a "$GITHUB_STEP_SUMMARY"
+          sleep 60

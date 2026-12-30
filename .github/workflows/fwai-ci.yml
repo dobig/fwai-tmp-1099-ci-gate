@@ -1,0 +1,27 @@
+name: fwai CI
+
+# Placeholder for a CI-gating experiment (dobig/fwai_code#1099): push trigger and concurrency copied
+# verbatim. The first attempt fails for a commit whose message has [fail]; [slow] takes longer.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fwai-ci-${{ github.event.pull_request.number || (github.run_attempt == 1 && 'main' || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    name: fwai CI
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          MSG: ${{ github.event.head_commit.message }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          case "$MSG" in *"[slow]"*) sleep 90 ;; *) sleep 25 ;; esac
+          case "$MSG" in *"[fail]"*) [ "$ATTEMPT" != 1 ] || { echo "::error::[fail] on attempt 1"; exit 1; } ;; esac
